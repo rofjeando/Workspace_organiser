@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Actions</key>
+	<array>
+		<dict>
+			<key>ActionUID</key>
+			<integer>884002</integer>
+			<key>DisplayKind</key>
+			<string>None</string>
+			<key>HonourFailureSettings</key>
+			<true/>
+			<key>IncludeStdErr</key>
+			<false/>
+			<key>IncludedVariables</key>
+			<array>
+				<string>9999</string>
+			</array>
+			<key>MacroActionType</key>
+			<string>ExecuteShellScript</string>
+			<key>Path</key>
+			<string>/Users/tsukadjed/Library/CloudStorage/Dropbox/Automation/Workspace_organiser/implementation/shell_scripts/worksp_reset_aerospace_login.sh</string>
+			<key>Source</key>
+			<string>Nothing</string>
+			<key>Text</key>
+			<string></string>
+			<key>TimeOutAbortsMacro</key>
+			<true/>
+			<key>TrimResults</key>
+			<true/>
+			<key>TrimResultsNew</key>
+			<true/>
+			<key>UseText</key>
+			<false/>
+		</dict>
+	</array>
+	<key>CreationDate</key>
+	<real>815386513.28080297</real>
+	<key>CustomIconData</key>
+	<string>KMEP-GenericApplication-/Applications/AeroSpace.app</string>
+	<key>ModificationDate</key>
+	<real>815386865.53144002</real>
+	<key>Name</key>
+	<string>[WORKSP] Reset AeroSpace at login</string>
+	<key>Triggers</key>
+	<array>
+		<dict>
+			<key>ExecuteType</key>
+			<string>Login</string>
+			<key>MacroTriggerType</key>
+			<string>Time</string>
+		</dict>
+	</array>
+	<key>UID</key>
+	<string>6D1A0C52-6A1B-4C4B-9E52-2B6E0F5A7102</string>
+</dict>
+</plist>
