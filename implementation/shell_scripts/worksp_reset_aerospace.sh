@@ -1,6 +1,6 @@
 #!/bin/bash
 # Restart AeroSpace so it re-discovers every window, then re-apply the config
-# and re-tile K. Used by [WORKSP] Reset AeroSpace (Stream Deck / manual).
+# re-tile K and lay out A. Used by [WORKSP] Reset AeroSpace (Stream Deck / manual).
 # KM runs shell actions with an empty PATH.
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 AS=/opt/homebrew/bin/aerospace
@@ -20,5 +20,6 @@ done
 sleep 2
 "$AS" reload-config
 "$AS" flatten-workspace-tree --workspace K 2>/dev/null
+/bin/bash "$(dirname "$0")/worksp_layout_A.sh"
 echo "AeroSpace reset: $("$AS" list-apps | wc -l | tr -d ' ') apps"
 exit 0

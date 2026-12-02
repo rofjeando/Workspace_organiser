@@ -17,7 +17,7 @@ after-startup-command = [
 ]
 
 exec-on-workspace-change = ['/bin/bash', '-c',
-'sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE=$AEROSPACE_FOCUSED_WORKSPACE'
+'/bin/bash /Users/tsukadjed/Library/CloudStorage/Dropbox/Automation/Workspace_organiser/implementation/shell_scripts/worksp_prev_workspace_hook.sh; sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE=$AEROSPACE_FOCUSED_WORKSPACE; [ "$AEROSPACE_FOCUSED_WORKSPACE" = B ] && NOWAIT=1 /bin/bash /Users/tsukadjed/Library/CloudStorage/Dropbox/Automation/Workspace_organiser/implementation/shell_scripts/worksp_layout_B.sh >/dev/null 2>&1 & [ "$AEROSPACE_FOCUSED_WORKSPACE" = A ] && NOWAIT=1 /bin/bash /Users/tsukadjed/Library/CloudStorage/Dropbox/Automation/Workspace_organiser/implementation/shell_scripts/worksp_layout_A.sh >/dev/null 2>&1 &'
 ]
 
 # Disable macOS "Hide application" (cmd-h) — prevents accidental hides
@@ -28,7 +28,8 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 # Also when focus moves by ⌘Tab / KM / clicks: keeps KM's conflict palette
 # (opens under the mouse) on the screen of the frontmost app. "lazy" = only
 # moves when the mouse is on another monitor.
-on-focus-changed = ['move-mouse monitor-lazy-center']
+on-focus-changed = ['move-mouse monitor-lazy-center',
+  'exec-and-forget /opt/homebrew/bin/sketchybar --trigger aerospace_focus_change']
 
 
 # ─── Workspaces ───────────────────────────────────────────────────────────────
@@ -84,6 +85,13 @@ default-root-container-orientation = 'horizontal'
     if.app-id = 'com.apple.finder'
     run = 'layout floating'
 
+# — Manual Paste in AfDesign prompt: show it on P (Affinity's workspace), not where the Engine last had a window.
+#   Must come BEFORE the generic Engine rule: only the first matching rule runs. —
+[[on-window-detected]]
+    if.app-id = 'com.stairways.keyboardmaestro.engine'
+    if.window-title-regex-substring = 'Manual Paste in AfDesign'
+    run = ['layout floating', 'move-node-to-workspace P']
+
 # — Keyboard Maestro Engine: float all HTML prompts so they're never tiled behind other windows —
 [[on-window-detected]]
     if.app-id = 'com.stairways.keyboardmaestro.engine'
@@ -93,6 +101,13 @@ default-root-container-orientation = 'horizontal'
 [[on-window-detected]]
     if.app-id = 'com.stairways.keyboardmaestro.engine'
     if.window-title-regex-substring = 'Mail Colour Palette'
+    run = ['layout floating', 'move-node-to-workspace B']
+
+# — Mail compose windows (SSP session emails): float on B, never tile and reshuffle the layout.
+#   Must come BEFORE the generic Mail rule in the B section. —
+[[on-window-detected]]
+    if.app-id = 'com.apple.mail'
+    if.window-title-regex-substring = '^(Our |UPDATED:|CANCELLED:|Re: |Fwd: |New Message)'
     run = ['layout floating', 'move-node-to-workspace B']
 
 # — Typora scratchPad: float on current workspace —
@@ -190,7 +205,7 @@ default-root-container-orientation = 'horizontal'
 
 [[on-window-detected]]
     if.app-id = 'com.busymac.busycal3'
-    run = 'move-node-to-workspace B'
+    run = ['layout tiling', 'move-node-to-workspace B']  # BusyCal 2026.4.5 on macOS 27 opens floating; force tiling
 
 [[on-window-detected]]
     if.app-id = 'com.barebones.bbedit'
