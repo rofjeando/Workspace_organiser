@@ -1,7 +1,8 @@
 #!/bin/bash
 # SketchyBar "stack companion": one app icon per window in an accordion (stacked)
-# container of the focused AeroSpace workspace. The front one is highlighted;
-# clicking an icon brings that window to the top.
+# container of the focused AeroSpace workspace, then one per floating window
+# (tinted). The front one is highlighted; clicking an icon brings that window to
+# the top. Inactive macOS tabs are off screen and get no icon.
 #   sketchybar_stack.sh setup   -> create the bar items (called from sketchybarrc)
 #   sketchybar_stack.sh         -> refresh (SketchyBar calls this)
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
@@ -29,10 +30,19 @@ fi
 
 WS=$("$AS" list-workspaces --focused | head -1)
 # sorted by window id, so icons keep their place when the front window changes
-WINS=$("$AS" list-windows --workspace "$WS" --format '%{window-id}|%{window-parent-container-layout}|%{app-bundle-id}|%{app-name}|%{window-title}' |
-       awk -F'|' '$2 ~ /accordion/' | sort -t'|' -k1,1n)
+ALL=$("$AS" list-windows --workspace "$WS" --format '%{window-id}|%{window-parent-container-layout}|%{app-bundle-id}|%{app-name}|%{window-title}' |
+      sort -t'|' -k1,1n)
+STACK=$(awk -F'|' '$2 ~ /accordion/' <<<"$ALL")
+[ "$(grep -c . <<<"$STACK")" -lt 2 ] && STACK=""
+# floating windows: only those on screen (an inactive tab is not), even a single one
+FLOAT=$(awk -F'|' '$2=="floating" && $3!="com.stairways.keyboardmaestro.engine"' <<<"$ALL")
+if [ -n "$FLOAT" ]; then
+  SHOWN=$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics")
+    ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))).map(w => w.kCGWindowNumber).join(" ")')
+  FLOAT=$(awk -F'|' -v s=" $SHOWN " 'index(s, " " $1 " ")' <<<"$FLOAT")
+fi
+WINS=$(printf '%s\n%s\n' "$STACK" "$FLOAT" | grep .)
 COUNT=$(grep -c . <<<"$WINS")
-[ "$COUNT" -lt 2 ] && { WINS=""; COUNT=0; }
 
 # front window of the stack = first of its ids in the on-screen front-to-back order
 FRONT=""
@@ -49,7 +59,7 @@ JS
 fi
 
 ARGS=(); i=0
-while IFS='|' read -r id _ bundle app title; do
+while IFS='|' read -r id layout bundle app title; do
   [ -z "$id" ] && continue
   [ $i -ge $MAX ] && break
   # a short title only where the icon is not enough: the front window, or two windows of one app
@@ -58,9 +68,10 @@ while IFS='|' read -r id _ bundle app title; do
   show=off; [ "$same" -gt 1 ] && show=on
   hl=off; [ "$id" = "$FRONT" ] && { hl=on; show=on; }
   lpad=0; [ $show = on ] && lpad=4
+  idle=0x00000000; [ "$layout" = floating ] && idle=0x553b82f6
   ARGS+=(--set stack.$i drawing=on width=dynamic
          "background.image=app.$bundle" background.image.drawing=on background.drawing=on
-         "background.color=$([ $hl = on ] && echo 0x88ffffff || echo 0x00000000)"
+         "background.color=$([ $hl = on ] && echo 0x88ffffff || echo $idle)"
          icon.drawing=on "icon= " icon.width=26 icon.padding_left=0 icon.padding_right=0
          background.image.padding_left=3
          "label=$label" label.drawing=$show label.padding_left=$lpad label.padding_right=6

@@ -116,6 +116,12 @@ default-root-container-orientation = 'horizontal'
     if.window-title-regex-substring = 'scratchPad_'
     run = 'layout floating'
 
+# — Typora: always float. Its macOS tabs count as one window each, so a tiled
+#   Typora with tabs squeezes the other windows (2026-12-16). —
+[[on-window-detected]]
+    if.app-id = 'abnerworks.Typora'
+    run = 'layout floating'
+
 # — N: Notes / Writing —
 [[on-window-detected]]
     if.app-id = 'net.sourceforge.skim-app.skim'

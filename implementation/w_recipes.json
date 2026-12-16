@@ -1,0 +1,15 @@
+{
+ "view md Notes": {
+  "layout": "columns",
+  "apps": [
+   {
+    "app": "abnerworks.Typora",
+    "title": "2026-12-16 AeroSpace macros, W builder and SD32 profile proposal.md"
+   },
+   {
+    "app": "md.obsidian",
+    "title": "2026-12-16 [SDW] AeroSpace profile (SD15) Home Profile, R2C5 - obsidian_claude - Obsidian 1.15.1"
+   }
+  ]
+ }
+}
