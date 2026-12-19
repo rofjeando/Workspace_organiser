@@ -18,6 +18,7 @@
     compose-data         print the JSON the Compose prompt shows
     compose-apply <json> act on the prompt's answer; prints "again" to reopen it
     paint | show         redraw the recipe keys | print the state
+    redraw               switch the deck away and back, so changed pictures show
 
 Recipes are a list of apps (left to right) and a layout: ../w_recipes.json, by key slot 1-12.
 
@@ -155,6 +156,18 @@ def engine(script):
     subprocess.Popen(["/usr/bin/osascript", "-e", "on run a", "-e",
                       'tell application "Keyboard Maestro Engine" to do script (item 1 of a)', "-e", "end run", script],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def redraw():
+    """The deck does not redraw a changed picture that is on screen: switch the SD32 to another profile and back.
+    Detached, after a short wait, so the pictures are set first and KM does not wait."""
+    switch = f'"{HERE}/open-dummy-profile.sh"'
+    cmd = f"sleep 1.5; {switch} s13_KeyboardMaestroProfile; sleep 0.5; {switch} s23_AeroSpace"
+    if DRY:
+        return print("redraw:", cmd, file=sys.stderr)
+    env = {k: v for k, v in os.environ.items() if k != "KMVAR_sdeck_dummyAppName"}   # the switcher prefers it to its argument
+    subprocess.Popen(["/bin/bash", "-c", cmd], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def add(st, bundle, win=None):
@@ -446,6 +459,7 @@ def store(st, slot):
     name = ask_name(slot, old or " + ".join(app_name(a) for a in apps)[:30], old)
     if name:
         set_recipe(slot, name, st["layout"], apps, {"columns": cols, "widths": widths} if cols else {})
+        redraw()
 
 
 def press(st, slot):
@@ -575,10 +589,16 @@ def main():
         press(st, int(arg))
     elif verb == "store":
         store(st, int(arg))
+    elif verb == "redraw":
+        return redraw()
     elif verb == "compose-data":
         return print(json.dumps(compose_data(st), ensure_ascii=False))
     elif verb == "compose-apply":
         again = compose_apply(st, arg)
+        if arg.strip() and json.loads(arg).get("action") in ("save", "delete", "rename", "move"):
+            st["redraw"] = True                  # once, when the prompt is finished with: switching would take its focus
+        if not again and st.pop("redraw", False):
+            redraw()
         save(st)
         return print("again" if again else "")
     elif verb == "show":
