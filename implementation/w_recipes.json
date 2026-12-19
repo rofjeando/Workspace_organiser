@@ -1,15 +1,30 @@
 {
- "view md Notes": {
+ "1": {
+  "name": "view md Notes",
   "layout": "columns",
   "apps": [
-   {
-    "app": "abnerworks.Typora",
-    "title": "2026-12-16 AeroSpace macros, W builder and SD32 profile proposal.md"
-   },
-   {
-    "app": "md.obsidian",
-    "title": "2026-12-16 [SDW] AeroSpace profile (SD15) Home Profile, R2C5 - obsidian_claude - Obsidian 1.15.1"
-   }
+   "abnerworks.Typora",
+   "md.obsidian"
+  ]
+ },
+ "2": {
+  "name": "Claude Build",
+  "layout": "mainstack",
+  "apps": [
+   "com.anthropic.claudefordesktop",
+   "com.stairways.keyboardmaestro.editor",
+   "md.obsidian",
+   "com.github.wez.wezterm"
+  ],
+  "columns": [
+   1,
+   1,
+   2
+  ],
+  "widths": [
+   1431,
+   1115,
+   811
   ]
  }
 }

@@ -196,7 +196,7 @@ default-root-container-orientation = 'horizontal'
 
 
 [[on-window-detected]]
-    if.app-id = 'com.seriflabs.affinitydesigner2'
+    if.app-id = 'com.canva.affinity'
     run = 'move-node-to-workspace P'
 
 # — S: Session-zoom (Elgato screen — Zoom only) —

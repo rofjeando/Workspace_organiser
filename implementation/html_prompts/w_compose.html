@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Compose workspace W</title>
+<script>
+function KMWindow() {
+  var w = 860, h = 640;
+  return "SCREENVISIBLE(Mouse,MidX)-" + w / 2 + ",SCREENVISIBLE(Mouse,MidY)-" + h / 2 + "," + w + "," + h;
+}
+</script>
+<style>
+  body { font: 13px -apple-system, sans-serif; margin: 0; padding: 16px; background: #1e2127; color: #e8e8ea; }
+  h2 { font-size: 12px; text-transform: uppercase; color: #8d93a1; margin: 14px 0 6px; }
+  button { font: inherit; color: inherit; background: #323742; border: 1px solid #454b59; border-radius: 7px; padding: 6px 11px; cursor: pointer; }
+  button.on { background: #6d28d9; border-color: #a78bfa; }
+  button.off { opacity: .45; }
+  button.go { background: #15803d; border-color: #4ade80; font-weight: 700; padding: 8px 22px; }
+  button.arm { background: #b91c1c; }
+  .key { display: inline-block; font-size: 10px; border: 1px solid #6b7280; border-radius: 4px; padding: 0 4px; margin-right: 6px; color: #b6bcc8; }
+  .pos { display: inline-block; background: #fff; color: #4c1d95; border-radius: 9px; padding: 0 6px; margin-right: 6px; font-weight: 700; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #chosen div { display: flex; gap: 8px; align-items: center; margin: 3px 0; }
+  select, input { font: inherit; background: #2a2e37; color: inherit; border: 1px solid #454b59; border-radius: 6px; padding: 5px 7px; }
+  select { max-width: 560px; }
+  details { margin-top: 12px; } summary { color: #8d93a1; cursor: pointer; }
+  table { border-collapse: collapse; margin-top: 6px; } td { padding: 3px 6px; }
+  #msg { color: #fbbf24; min-height: 17px; margin-top: 8px; }
+  #bar { position: sticky; bottom: 0; background: #1e2127; padding: 10px 0 2px; justify-content: flex-end; }
+</style>
+</head>
+<body>
+<h2>Apps — click or type the letter, in left-to-right order</h2>
+<div class="row" id="apps"></div>
+<div id="chosen"></div>
+<h2>Layout</h2>
+<div class="row" id="layouts"></div>
+<h2>Save as a recipe key</h2>
+<div class="row">
+  <select id="slot"></select>
+  <input id="name" placeholder="Recipe name" size="30">
+  <button id="save">Save recipe</button>
+</div>
+<details id="recBox"><summary>Recipes: rename, move, delete</summary><table id="recipes"></table></details>
+<details id="reqBox"><summary>Required apps on A, B and P (used by Rebuild)</summary><div id="required"></div></details>
+<div id="msg"></div>
+<div class="row" id="bar">
+  <button id="rebuild">Rebuild / reset check</button>
+  <button id="home">Send home</button>
+  <button id="clear">Clear</button>
+  <button id="cancel">Cancel ⎋</button>
+  <button id="build" class="go">BUILD ⏎</button>
+</div>
+<script>
+(function () {
+  var KM = window.KeyboardMaestro;
+  var data = JSON.parse(KM ? KM.GetVariable("worksp_ComposeData") : window.MOCK);
+  var chosen = [];            // [{app, wid}] in screen order
+  var layout = data.layout;
+  var LAYOUTS = [["columns", "Columns"], ["rows", "Rows"], ["mainstack", "Main + stack"], ["grid", "Grid"], ["tabs", "Tabs"]];
+  var required = data.required, letters = {};
+  var $ = function (id) { return document.getElementById(id); };
+  var el = function (tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text !== undefined) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  };
+  var button = function (text, fn, cls) { var b = el("button", text, cls); b.addEventListener("click", fn); return b; };
+  var appOf = function (id) { return data.apps.filter(function (a) { return a.app === id; })[0]; };
+  var nameOf = function (id) { var a = appOf(id); return a ? a.name : (data.names[id] || id); };
+
+  data.apps.forEach(function (a) {
+    var c = (a.name.toLowerCase().match(/[a-z]/g) || []).concat("abcdefghijklmnopqrstuvwxyz".split(""))
+      .filter(function (x) { return !letters[x]; })[0];
+    if (c) { letters[c] = a.app; a.letter = c; }
+  });
+  data.cart.forEach(function (id) { if (appOf(id)) chosen.push({ app: id, wid: null }); });
+
+  function answer(obj) {
+    if (!KM) { window.ANSWER = obj; $("msg").textContent = JSON.stringify(obj); return; }
+    KM.SetVariable("worksp_ComposeResult", obj ? JSON.stringify(obj) : "");
+    KM.Submit("OK");
+  }
+  function toggle(id) {
+    var had = chosen.some(function (c) { return c.app === id; });
+    if (had) chosen = chosen.filter(function (c) { return c.app !== id; });
+    else chosen.push({ app: id, wid: null });
+    var a = appOf(id);
+    $("msg").textContent = !had && a && !a.tracked ? "AeroSpace does not see " + a.name + ": use “Rebuild / reset check” first." : "";
+    render();
+  }
+  function render() {
+    $("apps").textContent = "";
+    data.apps.forEach(function (a) {
+      var places = [];
+      chosen.forEach(function (c, i) { if (c.app === a.app) places.push(i + 1); });
+      var b = button("", function () { toggle(a.app); }, places.length ? "on" : (a.tracked ? "" : "off"));
+      if (places.length) b.appendChild(el("span", places.join(","), "pos"));
+      else if (a.letter) b.appendChild(el("span", a.letter, "key"));
+      b.appendChild(document.createTextNode(a.name + (a.windows.length > 1 ? " (" + a.windows.length + ")" : "") + (a.tracked ? "" : " ⚠︎")));
+      $("apps").appendChild(b);
+    });
+
+    $("chosen").textContent = "";
+    chosen.forEach(function (c, i) {
+      var a = appOf(c.app), line = el("div");
+      if (!a || a.windows.length < 2) return;
+      line.appendChild(el("span", i + 1, "pos"));
+      line.appendChild(el("span", a.name + ":"));
+      var s = el("select");
+      [{ id: "", title: "any window", ws: "" }].concat(a.windows).forEach(function (w) {
+        var o = el("option", w.title || "(no title)");
+        if (w.ws) o.textContent += "   [" + w.ws + "]";
+        o.value = w.id;
+        o.selected = String(c.wid || "") === String(w.id);
+        s.appendChild(o);
+      });
+      s.addEventListener("change", function () { c.wid = s.value ? Number(s.value) : null; s.blur(); });
+      line.appendChild(s);
+      line.appendChild(button("+ another window", function () { chosen.splice(i + 1, 0, { app: c.app, wid: null }); render(); }));
+      line.appendChild(button("✕", function () { chosen.splice(i, 1); render(); }));
+      $("chosen").appendChild(line);
+    });
+
+    $("layouts").textContent = "";
+    LAYOUTS.forEach(function (l, i) {
+      var b = button("", function () { layout = l[0]; render(); }, layout === l[0] ? "on" : "");
+      b.appendChild(el("span", i + 1, "key"));
+      b.appendChild(document.createTextNode(l[1]));
+      $("layouts").appendChild(b);
+    });
+  }
+
+  function renderSlots() {
+    var free = null;
+    for (var n = 1; n <= data.slots; n++) {
+      var r = data.recipes[n], o = el("option", "Key " + n + " — " + (r ? r.name : "empty"));
+      o.value = n;
+      $("slot").appendChild(o);
+      if (!r && free === null) free = n;
+    }
+    $("slot").value = free || 1;
+    for (var k = 1; k <= data.slots; k++) if (data.recipes[k]) recipeRow(k, data.recipes[k]);
+  }
+  function recipeRow(n, r) {
+    var tr = el("tr"), name = el("input"), to = el("select");
+    name.value = r.name;
+    for (var i = 1; i <= data.slots; i++) { var o = el("option", "key " + i); o.value = i; o.selected = i === n; to.appendChild(o); }
+    to.addEventListener("change", function () { answer({ action: "move", slot: n, to: Number(to.value) }); });
+    var del = button("Delete", function () {
+      if (del.className !== "arm") { del.className = "arm"; del.textContent = "Click again to delete"; return; }
+      answer({ action: "delete", slot: n });
+    });
+    [el("span", "Key " + n), name,
+     button("Rename", function () { if (name.value.trim()) answer({ action: "rename", slot: n, name: name.value.trim() }); }),
+     to,
+     button("Load", function () {
+       chosen = r.apps.map(function (a) { return { app: a, wid: null }; });
+       layout = r.layout; $("slot").value = n; $("name").value = r.name; render();
+     }),
+     del, el("span", r.apps.map(nameOf).join(", ") + " · " + r.layout)
+    ].forEach(function (x) { var td = el("td"); td.appendChild(x); tr.appendChild(td); });
+    $("recipes").appendChild(tr);
+  }
+
+  function renderRequired() {
+    $("required").textContent = "";
+    Object.keys(required).forEach(function (ws) {
+      var line = el("div", undefined, "row");
+      line.style.marginTop = "6px";
+      line.appendChild(el("b", ws));
+      required[ws].forEach(function (id) {
+        line.appendChild(button(nameOf(id) + "  ✕", function () {
+          required[ws] = required[ws].filter(function (x) { return x !== id; });
+          answer({ action: "required", required: required });
+        }));
+      });
+      line.appendChild(button("+ chosen apps", function () {
+        if (!chosen.length) { $("msg").textContent = "Choose apps above first."; return; }
+        chosen.forEach(function (c) { if (required[ws].indexOf(c.app) < 0) required[ws].push(c.app); });
+        answer({ action: "required", required: required });
+      }));
+      $("required").appendChild(line);
+    });
+  }
+
+  function build() {
+    if (!chosen.length) { $("msg").textContent = "Choose at least one app."; return; }
+    answer({ action: "build", layout: layout, apps: chosen });
+  }
+  $("build").addEventListener("click", build);
+  $("cancel").addEventListener("click", function () { answer(null); });
+  $("clear").addEventListener("click", function () { chosen = []; $("msg").textContent = ""; render(); });
+  $("home").addEventListener("click", function () { answer({ action: "home" }); });
+  $("rebuild").addEventListener("click", function () { answer({ action: "rebuild" }); });
+  $("save").addEventListener("click", function () {
+    var name = $("name").value.trim();
+    if (!chosen.length || !name) { $("msg").textContent = "Choose apps and type a name first."; return; }
+    var old = data.recipes[$("slot").value];
+    if (old && $("save").className !== "arm") {
+      $("save").className = "arm"; $("save").textContent = "Replace “" + old.name + "”? Click again"; return;
+    }
+    answer({ action: "save", slot: Number($("slot").value), name: name, layout: layout, apps: chosen });
+  });
+  $("slot").addEventListener("change", function () { $("save").className = ""; $("save").textContent = "Save recipe"; });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { e.preventDefault(); answer(null); return; }
+    var tag = e.target.tagName;
+    if (e.metaKey || e.ctrlKey || e.altKey || tag === "INPUT" || tag === "SELECT") return;
+    if (e.key === "Enter") { e.preventDefault(); build(); return; }
+    if (e.key === "Backspace") { e.preventDefault(); chosen.pop(); render(); return; }
+    var n = "12345".indexOf(e.key);
+    if (e.key.length === 1 && n >= 0) { layout = LAYOUTS[n][0]; render(); return; }
+    var id = letters[e.key.toLowerCase()];
+    if (id) { e.preventDefault(); toggle(id); }
+  });
+
+  render(); renderSlots(); renderRequired();
+  if (document.activeElement) document.activeElement.blur();
+})();
+</script>
+</body>
+</html>

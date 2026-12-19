@@ -13,22 +13,31 @@
     balance | reload
     go <ws> | send <ws>  switch to a workspace | send the front window there
     nudge <left|right>   move the front window
-    recipes              print the saved recipes (for Prompt With List), or ask for a name if there is none
-    save                 ask for a name and save the current list + layout
-    paint | show         repaint the app keys | print the state
+    press <slot>         build the recipe on that key (an empty key opens Compose)
+    store <slot>         save what is on W now as that key's recipe (asks for a name)
+    compose-data         print the JSON the Compose prompt shows
+    compose-apply <json> act on the prompt's answer; prints "again" to reopen it
+    paint | show         redraw the recipe keys | print the state
+
+Recipes are a list of apps (left to right) and a layout: ../w_recipes.json, by key slot 1-12.
 
 Output on stdout is either empty or "value__label" lines that KM shows in Prompt With List.
 State: ~/Library/Application Support/worksp_w_builder/state.json
 W_BUILDER_DRY=1 prints the AeroSpace commands instead of running those that change anything."""
-import glob, json, os, plistlib, subprocess, sys, time
+import glob, json, os, plistlib, subprocess, sys, tempfile, time
 
 AS = "/opt/homebrew/bin/aerospace"
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from worksp_rebuild_lib import is_panel, running
 STATE_DIR = os.path.expanduser("~/Library/Application Support/worksp_w_builder")
 STATE = STATE_DIR + "/state.json"
 RECIPES = os.path.join(os.path.dirname(HERE), "w_recipes.json")
 ICONS = "/Users/tsukadjed/Library/CloudStorage/Dropbox/Automation/StreamDeck_organiser/implementation/icons"
-KEYS = ICONS + "/aerospace_keys.json"        # {bundle id: key id}, written by sd_build_aerospace_keys.py
+RECIPE_ICONS = ICONS + "/aerospace_recipes"
+REQUIRED = os.path.join(os.path.dirname(HERE), "w_required.json")
+MACROS = os.path.join(os.path.dirname(HERE), "w_macros.json")     # {"compose": uid}
+SLOTS = {n: k for n, k in enumerate([f"R323C{c}" for c in range(91, 99)] + [f"R324C{c}" for c in range(92, 96)], 1)}
 DRY = bool(os.environ.get("W_BUILDER_DRY"))
 WS = "W"
 NEVER = {"com.stairways.keyboardmaestro.engine", "us.zoom.xos", "com.elgato.StreamDeck"}
@@ -114,30 +123,38 @@ def clean(text):
 
 # ---------------------------------------------------------------- list
 
-def paint(st):
-    """Lit icon with its position number on the keys of listed apps, plain icon on the others."""
-    try:
-        keys = json.load(open(KEYS))
-    except OSError:
-        return
-    order = []
-    for e in st["cart"]:
-        if e["app"] not in order:
-            order.append(e["app"])
+def draw(slots=None):
+    """Draw the images of the recipe keys (all of them by default)."""
+    all_ = recipes()
+    spec = []
+    for n in slots or SLOTS:
+        r = all_.get(str(n), {})
+        spec.append({"path": f"{RECIPE_ICONS}/{SLOTS[n]}.png", "slot": n, "name": r.get("name", ""), "apps": r.get("apps", [])})
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        json.dump(spec, f)
+        f.flush()
+        subprocess.run(["/usr/bin/swift", f"{HERE}/worksp_recipe_icons.swift", f.name], capture_output=True, check=True, timeout=90,
+                       env={"HOME": os.path.expanduser("~"), "PATH": "/usr/bin:/bin"})   # python3 would pass its own SDKROOT
+
+
+def paint(st=None, slots=None):
+    """Redraw recipe keys and put the images on the deck."""
+    draw(slots)
     acts = []
-    for n, (bundle, kid) in enumerate(sorted(keys.items())):
-        pos = order.index(bundle) + 1 if bundle in order else 0
-        path = f"{ICONS}/aerospace_lit/{min(pos, 8)}/{kid}.png" if pos else f"{ICONS}/aerospace/{kid}.png"
-        if os.path.exists(path):
-            acts.append({"ActionUID": 300_700_000 + n, "ButtonID": kid, "MacroActionType": "StreamDeckSetImage",
-                         "FromType": "File", "Path": path})
-    if DRY or not acts:
+    for n in slots or SLOTS:
+        kid = SLOTS[n]
+        acts.append({"ActionUID": 300_700_000 + n, "ButtonID": kid, "MacroActionType": "StreamDeckSetImage",
+                     "FromType": "File", "Path": f"{RECIPE_ICONS}/{kid}.png"})
+    if DRY:
         return
     # detached: the KM macro that runs this script must not wait on the engine that is waiting on it
+    engine(plistlib.dumps(acts).decode())
+
+
+def engine(script):
     subprocess.Popen(["/usr/bin/osascript", "-e", "on run a", "-e",
-                      'tell application "Keyboard Maestro Engine" to do script (item 1 of a)', "-e", "end run",
-                      plistlib.dumps(acts).decode()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+                      'tell application "Keyboard Maestro Engine" to do script (item 1 of a)', "-e", "end run", script],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def add(st, bundle, win=None):
@@ -192,7 +209,32 @@ def positions():
         return {}
 
 
-def arrange(ws, name, ids):
+def bounds():
+    """{window id: (x, y, width)} on screen."""
+    js = ("ObjC.import('CoreGraphics');const i=ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0,0)));"
+          "const o={};i.forEach(w=>{const b=w.kCGWindowBounds;o[w.kCGWindowNumber]=[b.X,b.Y,b.Width]});JSON.stringify(o)")
+    r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", js], capture_output=True, text=True)
+    try:
+        return {int(k): tuple(v) for k, v in json.loads(r.stdout).items()}
+    except ValueError:
+        return {}
+
+
+def columns_of(wins, where):
+    """Group windows into screen columns: ([[window, ...] top to bottom, ...] left to right, [widths])."""
+    cols = []
+    for w in sorted(wins, key=lambda w: where[w["id"]][:2]):
+        x = where[w["id"]][0]
+        if cols and abs(where[cols[-1][0]["id"]][0] - x) <= 10:
+            cols[-1].append(w)
+        else:
+            cols.append([w])
+    for c in cols:
+        c.sort(key=lambda w: where[w["id"]][1])
+    return cols, [int(where[c[0]["id"]][2]) for c in cols]
+
+
+def arrange(ws, name, ids, cols=None, widths=None):
     """Lay out the windows ids of workspace ws, left to right / in reading order."""
     ids = list(ids)
     if not ids:
@@ -204,6 +246,8 @@ def arrange(ws, name, ids):
     if not aero("layout", "--workspace", ws, "--root", root):
         aero("layout", "--window-id", ids[0], root)
     n = len(ids)
+    if cols and sum(cols) == n:              # a saved arrangement: ids are column by column, top to bottom
+        name = "saved"
     if name == "grid" and n >= 4:            # reading order: top row first, then bottom row
         half = (n + 1) // 2
         order = [ids[i] for col in range(half) for i in (col, col + half) if i < n]
@@ -214,7 +258,16 @@ def arrange(ws, name, ids):
         for _ in range(25):
             if DRY or not aero("move", "--window-id", i, "--boundaries-action", "fail", forward):
                 break
-    if name == "mainstack" and n >= 3:
+    if name == "saved":
+        start = 0
+        for size in cols:
+            if size > 1:
+                aero("join-with", "--window-id", order[start + 1], "left")
+                for i in order[start + 2:start + size]:
+                    aero("move", "--window-id", i, "left")
+                aero("layout", "--window-id", order[start], "v_tiles")
+            start += size
+    elif name == "mainstack" and n >= 3:
         aero("join-with", "--window-id", order[2], "left")
         for i in order[3:]:
             aero("move", "--window-id", i, "left")
@@ -225,6 +278,12 @@ def arrange(ws, name, ids):
     aero("balance-sizes", "--workspace", ws)
     if name == "mainstack" and n >= 2:
         aero("resize", "--window-id", order[0], "width", MAIN_WIDTH)
+    if name == "saved" and widths and len(widths) == len(cols):
+        for _ in range(2):                   # each resize moves the others: two passes settle it
+            start = 0
+            for size, width in zip(cols[:-1], widths):
+                aero("resize", "--window-id", order[start], "width", width)
+                start += size
     aero("focus", "--window-id", ids[0])
 
 
@@ -232,6 +291,7 @@ def layout(st, name):
     if name not in LAYOUTS:
         sys.exit("unknown layout " + name)
     st["layout"] = name
+    st["columns"] = st["widths"] = None
     ws = focused_ws()
     wins = [w for w in windows("--workspace", ws) if w["layout"] != "floating" and w["app"] not in NEVER]
     if not wins:
@@ -248,7 +308,7 @@ def layout(st, name):
 
 def resolve(entry, taken):
     """The window of a list entry: same id, else same title, else any window of the app."""
-    wins = [w for w in app_windows(entry["app"]) if w["id"] not in taken]
+    wins = sorted((w for w in app_windows(entry["app"]) if w["id"] not in taken), key=lambda w: (is_panel(w["title"]), w["ws"] != WS))
     for test in (lambda w: w["id"] == entry["wid"], lambda w: entry["title"] and w["title"] == entry["title"], lambda w: True):
         for w in wins:
             if test(w):
@@ -293,7 +353,7 @@ def send_home(st, ids):
 
 def build(st):
     if not st["cart"]:
-        return say("The list is empty: press app keys first")
+        return say("No app chosen")
     taken, wins, missing = set(), [], []
     for e in st["cart"]:
         w = resolve(e, taken) or launch(e["app"], taken)
@@ -312,9 +372,9 @@ def build(st):
             aero("move-node-to-workspace", "--window-id", w["id"], WS)
     save(st)                                  # homes are safe even if the layout step fails
     aero("workspace", WS)
-    arrange(WS, st["layout"], [w["id"] for w in wins])
+    arrange(WS, st["layout"], [w["id"] for w in wins], None if missing else st.get("columns"), st.get("widths"))
     if missing:
-        say("Could not open: " + ", ".join(missing))
+        say("Could not place: " + ", ".join(missing) + " (no window AeroSpace can see; try Rebuild)")
 
 
 def home(st):
@@ -332,36 +392,152 @@ def recipes():
         return {}
 
 
-def save_recipe(st):
-    if not st["cart"]:
-        return say("The list is empty: nothing to save")
-    r = subprocess.run(["/usr/bin/osascript", "-e", "tell me to activate", "-e",
-                        'text returned of (display dialog "Name of this recipe:" default answer "" with title "W builder")'],
-                       capture_output=True, text=True)
-    name = clean(r.stdout.strip()) if r.stdout.strip() else ""
-    if not name:
-        return
+def recipes_write(all_):
+    if not DRY:
+        json.dump(all_, open(RECIPES, "w"), indent=1, ensure_ascii=False)
+
+
+def arrangement(layout_, apps):
+    """The saved columns of a recipe with the same apps and layout, so Compose does not lose them."""
+    for r in recipes().values():
+        if r["apps"] == apps and r["layout"] == layout_ and r.get("columns"):
+            return {"columns": r["columns"], "widths": r.get("widths")}
+    return {}
+
+
+def set_recipe(slot, name, layout_, apps, extra=None):
     all_ = recipes()
-    all_[name] = {"layout": st["layout"], "apps": [{"app": e["app"], "title": e["title"]} for e in st["cart"]]}
-    json.dump(all_, open(RECIPES, "w"), indent=1, ensure_ascii=False)
-    say(f"Recipe saved: {name}")
+    all_[str(slot)] = {"name": name, "layout": layout_, "apps": apps,
+                       **(extra if extra is not None else arrangement(layout_, apps))}
+    recipes_write(all_)
+    paint(slots=[slot])
+    say(f"Recipe {slot} saved: {name}")
 
 
-def choose(st, value):
-    kind, _, arg = value.partition(":")
-    if kind == "app":
-        pick(st, arg)
-    elif kind == "win":
-        for w in windows():
-            if w["id"] == int(arg):
-                add(st, w["app"], w)
-    elif kind == "save":
-        save_recipe(st)
-    elif kind == "recipe" and arg in recipes():
-        r = recipes()[arg]
-        st["layout"] = r["layout"]
-        st["cart"] = [{"app": a["app"], "wid": None, "title": a["title"]} for a in r["apps"]]
+def on_w(st):
+    """(apps tiled on W, column sizes, column widths). The arrangement is read from the screen, so only when W is
+    visible and not in tabs; otherwise the list order, with no arrangement."""
+    wins = [w for w in windows("--workspace", WS) if w["layout"] != "floating" and w["app"] not in NEVER
+            and not is_panel(w["title"])]
+    listed = [e["wid"] for e in st["cart"]]
+    wins.sort(key=lambda w: listed.index(w["id"]) if w["id"] in listed else len(listed))
+    if focused_ws() == WS and not any("accordion" in w["layout"] for w in wins):
+        where = bounds()
+        if all(w["id"] in where for w in wins):
+            cols, widths = columns_of(wins, where)
+            return [w["app"] for c in cols for w in c], [len(c) for c in cols], widths
+    return [w["app"] for w in wins], None, None
+
+
+def ask_name(slot, default, old):
+    text = f"Name of the recipe for key {slot}:" + (f"\n\nThis replaces “{old}”." if old else "")
+    r = subprocess.run(["/usr/bin/osascript", "-e", "on run a", "-e", "tell me to activate", "-e",
+                        'text returned of (display dialog (item 1 of a) default answer (item 2 of a) with title "W builder" '
+                        'buttons {"Cancel", "Save"} default button 2 cancel button 1)', "-e", "end run", text, default],
+                       capture_output=True, text=True)
+    return clean(r.stdout.strip()) if r.stdout.strip() else ""
+
+
+def store(st, slot):
+    apps, cols, widths = on_w(st)
+    if not apps:
+        return say("Nothing tiled on W to save")
+    old = recipes().get(str(slot), {}).get("name", "")
+    name = ask_name(slot, old or " + ".join(app_name(a) for a in apps)[:30], old)
+    if name:
+        set_recipe(slot, name, st["layout"], apps, {"columns": cols, "widths": widths} if cols else {})
+
+
+def press(st, slot):
+    r = recipes().get(str(slot))
+    if not r:
+        try:
+            uid = json.load(open(MACROS))["compose"]
+        except (OSError, ValueError, KeyError):
+            return say(f"Key {slot} is empty")
+        return engine(uid)
+    st["layout"] = r["layout"]
+    st["columns"], st["widths"] = r.get("columns"), r.get("widths")
+    st["cart"] = [{"app": a, "wid": None, "title": ""} for a in r["apps"]]
+    build(st)
+
+
+# ---------------------------------------------------------------- Compose prompt
+
+def compose_data(st):
+    seen = windows()
+    live = running()
+    known = subprocess.run([AS, "list-apps", "--format", "%{app-bundle-id}"], capture_output=True, text=True).stdout.split()
+    apps = []
+    for bundle, name in sorted(live.items(), key=lambda x: x[1].lower()):
+        if bundle in NEVER or bundle.startswith("com.mycompany."):
+            continue
+        wins = [{"id": w["id"], "title": w["title"], "ws": w["ws"]} for w in seen if w["app"] == bundle]
+        apps.append({"app": bundle, "name": name, "tracked": bundle in known, "windows": wins})
+    try:
+        required = json.load(open(REQUIRED))
+    except (OSError, ValueError):
+        required = {}
+    names = installed()
+    names.update(live)
+    ids = {a for r in recipes().values() for a in r["apps"]} | {a for v in required.values() for a in v}
+    return {"apps": apps, "layout": st["layout"], "recipes": recipes(), "required": required,
+            "names": {b: names.get(b, b) for b in ids}, "slots": len(SLOTS),
+            "cart": [e["app"] for e in st["cart"]] if st["homes"] else []}
+
+
+def compose_apply(st, raw):
+    """Act on the prompt's answer. Returns True when the prompt should open again."""
+    if not raw.strip():
+        return False
+    q = json.loads(raw)
+    act = q.get("action")
+    chosen = q.get("apps", [])                      # [{"app": bundle, "wid": int|None}]
+    if act == "build":
+        st["layout"] = q["layout"]
+        st["cart"] = [{"app": a["app"], "wid": a.get("wid"), "title": ""} for a in chosen]
+        kept = arrangement(st["layout"], [a["app"] for a in chosen])
+        st["columns"], st["widths"] = kept.get("columns"), kept.get("widths")
         build(st)
+        return False
+    if act == "save":
+        set_recipe(int(q["slot"]), clean(q["name"]), q["layout"], [a["app"] for a in chosen])
+        return True
+    if act == "delete":
+        all_ = recipes()
+        all_.pop(str(q["slot"]), None)
+        recipes_write(all_)
+        paint(slots=[int(q["slot"])])
+        return True
+    if act == "rename":
+        all_ = recipes()
+        all_[str(q["slot"])]["name"] = clean(q["name"])
+        recipes_write(all_)
+        paint(slots=[int(q["slot"])])
+        return True
+    if act == "move":                               # swap two keys
+        a, b = str(q["slot"]), str(q["to"])
+        all_ = recipes()
+        ra, rb = all_.pop(a, None), all_.pop(b, None)
+        if ra:
+            all_[b] = ra
+        if rb:
+            all_[a] = rb
+        recipes_write(all_)
+        paint(slots=[int(a), int(b)])
+        return True
+    if act == "required":
+        if not DRY:
+            json.dump(q["required"], open(REQUIRED, "w"), indent=1)
+        return True
+    if act == "home":
+        home(st)
+        return False
+    if act == "rebuild":
+        r = subprocess.run(["/usr/bin/python3", "-I", f"{HERE}/worksp_rebuild.py"], capture_output=True, text=True, timeout=300)
+        say(r.stdout.strip()[:200] or "Rebuild finished")
+        return True
+    return False
 
 
 def main():
@@ -395,26 +571,23 @@ def main():
         aero("move-node-to-workspace", arg)
     elif verb == "nudge":
         aero("move", arg)
-    elif verb == "recipes":
-        names = sorted(recipes())
-        if not names and not st["cart"]:
-            say("No recipe yet: pick apps first, then press Recipes to save them")
-        elif not names:
-            return save_recipe(st)           # nothing to choose from: go straight to the name prompt
-        elif st["cart"]:
-            print("save:__＋ Save the current apps as a new recipe…")
-        for name in names:
-            apps = ", ".join(a["app"].rsplit(".", 1)[-1] for a in recipes()[name]["apps"])
-            print(f"recipe:{name}__{name}   ({apps})")
-        return
-    elif verb == "save":
-        return save_recipe(st)
+    elif verb == "press":
+        press(st, int(arg))
+    elif verb == "store":
+        store(st, int(arg))
+    elif verb == "compose-data":
+        return print(json.dumps(compose_data(st), ensure_ascii=False))
+    elif verb == "compose-apply":
+        again = compose_apply(st, arg)
+        save(st)
+        return print("again" if again else "")
     elif verb == "show":
         return print(json.dumps(st, indent=1, ensure_ascii=False))
     elif verb != "paint":
         sys.exit("unknown verb " + verb)
     save(st)
-    paint(st)
+    if verb == "paint":
+        paint()
 
 
 main()

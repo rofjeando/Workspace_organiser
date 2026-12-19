@@ -1,5 +1,4 @@
 #!/bin/bash
-# At login: let the login items launch, then run the AeroSpace reset once.
-# (Execute Shell Script takes no arguments, hence a separate wrapper.)
-sleep 25
-exec "$(dirname "$0")/worksp_reset_aerospace.sh"
+# At login: check AeroSpace and rebuild the fixed workspaces (waits for the login items).
+# (Execute Shell Script takes no arguments, hence this wrapper.)
+exec /usr/bin/python3 -I "$(dirname "$0")/worksp_rebuild.py" --login
